@@ -1,0 +1,29 @@
+{
+  "name": "quo-ai-responder",
+  "version": "1.0.0",
+  "description": "Free, open-source AI that answers customer texts in Quo using only your business info. No prices, no promises, no guessing. Switch on/off anytime.",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "mode": "tsx src/cli.ts",
+    "test": "tsx scripts/test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": false,
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quo AI Responder</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#15171a; --muted:#646b75; --line:#e3e6ea; --on:#16a34a; --review:#d97706; --off:#6b7280; --accent:#4f46e5; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#171a20; --ink:#eef0f3; --muted:#9aa2ad; --line:#2a2f37; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; display: grid; gap: 16px; }
+  header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
+  h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .switch { display:inline-flex; border:1px solid var(--line); border-radius: 999px; padding: 4px; background: var(--card); }
+  .switch button { border:0; background:transparent; color:var(--muted); padding:8px 18px; border-radius:999px; font-weight:600; cursor:pointer; font-size:14px; }
+  .switch button[aria-pressed="true"][data-mode="on"] { background: var(--on); color:#fff; }
+  .switch button[aria-pressed="true"][data-mode="review"] { background: var(--review); color:#fff; }
+  .switch button[aria-pressed="true"][data-mode="off"] { background: var(--off); color:#fff; }
+  .modehelp { color: var(--muted); font-size: 13px; margin-top: 6px; text-align: right; }
+  ul.checks { list-style:none; padding:0; margin:0; display:grid; gap:6px; }
+  ul.checks li::before { content:"○ "; color: var(--muted); } ul.checks li.ok::before { content:"✓ "; color: var(--on); font-weight:700; }
+  label { display:block; font-weight:600; font-size:13px; margin: 12px 0 4px; }
+  textarea, input[type=text], input[type=number] { width:100%; font: inherit; color: inherit; background: var(--bg); border:1px solid var(--line); border-radius: 8px; padding: 10px; }
+  textarea { min-height: 120px; resize: vertical; } #knowledge { min-height: 260px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; } @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+  button.primary, button.ghost { font: inherit; font-weight:600; border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border: 0; } button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  .actions { display:flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; align-items:center; }
+  .lines label { display:flex; gap:8px; align-items:center; font-weight:400; margin: 4px 0; }
+  .feed { display:grid; gap:10px; }
+  .item { border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .meta { display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:12px; color: var(--muted); }
+  .tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--bg); border:1px solid var(--line); color: var(--ink); }
+  .tag.sent,.tag.approved { color: var(--on); } .tag.awaiting-approval,.tag.needs-human { color: var(--review); } .tag.error { color: var(--bad); }
+  .bubble { margin: 8px 0 0; white-space: pre-wrap; } .bubble.out { padding-left: 12px; border-left: 3px solid var(--accent); }
+  .reason { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events:none; }
+  #toast.show { opacity: 1; }
+  .result { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; display:none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Quo AI Responder</h1>
+      <p class="sub" style="margin:0">Answers customer texts only from your business info. No prices, no promises, no guessing.</p>
+    </div>
+    <div>
+      <div class="switch" role="group" aria-label="AI mode">
+        <button data-mode="on">ON</button><button data-mode="review">REVIEW</button><button data-mode="off">OFF</button>
+      </div>
+      <div class="modehelp" id="modehelp"></div>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Setup</h2>
+    <p class="sub">Each item turns green when it's ready.</p>
+    <ul class="checks" id="checks"></ul>
+    <div class="actions">
+      <button class="primary" id="connect">Connect to Quo</button>
+      <button class="ghost" id="disconnect">Disconnect</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Your business info</h2>
+    <p class="sub">The AI answers <b>only</b> from what's written here. If the answer isn't here, it hands the message to your team. Prices written here are never sent.</p>
+    <textarea id="knowledge" spellcheck="true"></textarea>
+
+    <div class="row">
+      <div>
+        <label for="excluded">Never answer these numbers (owner, employer, employees)</label>
+        <textarea id="excluded" placeholder="+15551234567&#10;+639171234567"></textarea>
+        <p class="sub">One per line. Your Quo company numbers are skipped automatically.</p>
+      </div>
+      <div>
+        <label>Quo lines the AI answers on</label>
+        <div class="lines" id="lines"><p class="sub">Add your Quo API key to load your lines.</p></div>
+        <p class="sub">None ticked = all lines.</p>
+      </div>
+    </div>
+
+    <label for="handoff">When the AI can't answer, send this</label>
+    <input type="text" id="handoff" maxlength="320" />
+    <label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="sendHandoff" /> Send it automatically in ON mode (otherwise stay silent and flag it for you)</label>
+
+    <div class="row">
+      <div><label for="cooldown">Minutes between replies to the same person</label><input type="number" id="cooldown" min="0" /></div>
+      <div><label for="maxday">Max automatic replies per person per day</label><input type="number" id="maxday" min="0" /></div>
+    </div>
+    <div class="actions"><button class="primary" id="save">Save</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Try it</h2>
+    <p class="sub">Type a message a customer might send. Nothing is texted to anyone.</p>
+    <input type="text" id="testmsg" placeholder="Hi, are you open on Saturdays? How much is a cleaning?" />
+    <div class="actions"><button class="ghost" id="test">Test reply</button></div>
+    <div class="result" id="testresult"></div>
+  </section>
+
+  <section class="card">
+    <h2>Activity</h2>
+    <p class="sub">Every message the AI saw and what it did. In REVIEW mode, approve drafts here.</p>
+    <div class="feed" id="feed"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const toast = (t) => { const el = $("#toast"); el.textContent = t; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2500); };
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const HELP = { on: "Replying automatically to customer texts.", review: "Writing drafts for you to approve. Nothing is sent alone.", off: "Not reading or answering any messages." };
+const LABEL = { "sent":"Sent", "handoff-sent":"Handed to team", "needs-human":"Needs you", "awaiting-approval":"Awaiting approval", "skipped":"Skipped", "error":"Error", "approved":"Approved & sent", "rejected":"Rejected" };
+let state;
+
+function render() {
+  const s = state.settings, h = state.health;
+  document.querySelectorAll(".switch button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === s.mode)));
+  $("#modehelp").textContent = HELP[s.mode];
+  $("#checks").innerHTML = [
+    [h.quoKey, "Quo API key added (QUO_API_KEY)"],
+    [h.anthropicKey, "Claude API key added (ANTHROPIC_API_KEY)"],
+    [h.publicUrl.startsWith("https://"), `Public address set (PUBLIC_URL)${h.publicUrl ? ": " + esc(h.publicUrl) : ""}`],
+    [s.knowledge.trim().length > 50, "Business info written"],
+    [s.connected, s.connected ? "Connected to Quo" : "Connected to Quo — click Connect"],
+  ].map(([ok, t]) => `<li class="${ok ? "ok" : ""}">${t}</li>`).join("");
+  if (document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") {
+    $("#knowledge").value = s.knowledge; $("#excluded").value = s.excludedNumbers.join("\n");
+    $("#handoff").value = s.handoffMessage; $("#sendHandoff").checked = s.sendHandoff;
+    $("#cooldown").value = s.cooldownMinutes; $("#maxday").value = s.maxRepliesPerDay;
+  }
+  if (state.lines.length) $("#lines").innerHTML = state.lines.map((l) =>
+    `<label><input type="checkbox" value="${esc(l.id)}" ${s.phoneNumberIds.includes(l.id) ? "checked" : ""}/> ${esc(l.name || "Line")} · ${esc(l.formattedNumber || l.phoneNumber)}</label>`).join("");
+  $("#feed").innerHTML = state.activity.length ? state.activity.map((a) => `
+    <div class="item" data-id="${esc(a.id)}">
+      <div class="meta"><span class="tag ${esc(a.outcome)}">${LABEL[a.outcome] || esc(a.outcome)}</span><span>${esc(a.from)}</span><span>${new Date(a.at).toLocaleString()}</span></div>
+      <p class="bubble">${esc(a.inbound)}</p>
+      ${a.reply ? (a.outcome === "awaiting-approval" || a.outcome === "needs-human"
+        ? `<textarea class="edit" style="min-height:70px;margin-top:8px">${esc(a.reply)}</textarea>` : `<p class="bubble out">${esc(a.reply)}</p>`) : ""}
+      ${a.reason ? `<div class="reason">${esc(a.reason)}</div>` : ""}
+      ${a.outcome === "awaiting-approval" || (a.outcome === "needs-human" && a.reply)
+        ? `<div class="actions"><button class="primary approve">Approve & send</button><button class="ghost reject">Reject</button></div>` : ""}
+    </div>`).join("") : `<p class="sub">No messages yet.</p>`;
+}
+
+async function refresh() { try { state = await call("/api/state"); render(); } catch (e) { toast(e.message); } }
+
+document.querySelectorAll(".switch button").forEach((b) => b.onclick = async () => {
+  try { await call("/api/mode", { mode: b.dataset.mode }); toast(`AI is ${b.dataset.mode.toUpperCase()}`); refresh(); } catch (e) { toast(e.message); }
+});
+$("#save").onclick = async () => {
+  try {
+    await call("/api/settings", {
+      knowledge: $("#knowledge").value, handoffMessage: $("#handoff").value, sendHandoff: $("#sendHandoff").checked,
+      excludedNumbers: $("#excluded").value.split(/[\n,]/).map((x) => x.trim()).filter(Boolean),
+      phoneNumberIds: [...document.querySelectorAll("#lines input:checked")].map((i) => i.value),
+      cooldownMinutes: $("#cooldown").value, maxRepliesPerDay: $("#maxday").value,
+    });
+    document.activeElement?.blur(); toast("Saved"); refresh();
+  } catch (e) { toast(e.message); }
+};
+$("#connect").onclick = async () => { try { await call("/api/connect", {}); toast("Connected to Quo"); refresh(); } catch (e) { toast(e.message); } };
+$("#disconnect").onclick = async () => { if (!confirm("Remove the webhook from Quo?")) return; try { await call("/api/disconnect", {}); toast("Disconnected"); refresh(); } catch (e) { toast(e.message); } };
+$("#test").onclick = async () => {
+  const out = $("#testresult"); out.style.display = "block"; out.textContent = "Thinking…";
+  try {
+    const d = await call("/api/test", { message: $("#testmsg").value, knowledge: $("#knowledge").value });
+    out.textContent = d.kind === "reply" ? `✓ Would reply:\n${d.text}` : `✋ Would hand to your team.\nWhy: ${d.reason}${d.draft ? `\nBlocked draft: ${d.draft}` : ""}`;
+  } catch (e) { out.textContent = "Error: " + e.message; }
+};
+$("#feed").onclick = async (e) => {
+  const item = e.target.closest(".item"); if (!item) return;
+  try {
+    if (e.target.classList.contains("approve")) { await call("/api/approve", { id: item.dataset.id, text: item.querySelector(".edit")?.value }); toast("Sent"); }
+    else if (e.target.classList.contains("reject")) { await call("/api/reject", { id: item.dataset.id }); toast("Rejected"); }
+    else return;
+    refresh();
+  } catch (err) { toast(err.message); }
+};
+refresh(); setInterval(refresh, 15000);
+</script>
+</body>
+</html>
