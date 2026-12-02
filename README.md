@@ -53,7 +53,9 @@ If any check fails, the AI doesn't answer and the message is handed to a person.
 - **Claude:** platform.claude.com → API keys → Create key.
 
 ### 2. Deploy
-**Render (easiest):** fork this repo, then in Render choose **New → Blueprint** and pick your fork. `render.yaml` sets everything up, including a small disk so your settings are kept. Fill in `QUO_API_KEY`, `ANTHROPIC_API_KEY`, and `DASHBOARD_PASSWORD` when asked.
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/jonnelolivavirtualassistant/quo-ai-responder)
+
+**Render (easiest):** click the button above, or fork this repo and in Render choose **New → Blueprint** and pick your fork. `render.yaml` sets everything up, including a small disk so your settings are kept. Fill in `QUO_API_KEY`, `ANTHROPIC_API_KEY`, and `DASHBOARD_PASSWORD` when asked.
 
 **Your own computer or server:**
 ```bash
