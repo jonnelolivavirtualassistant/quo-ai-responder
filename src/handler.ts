@@ -1,5 +1,5 @@
 // Handles one incoming text from start to finish.
-import { record, recentRepliesTo } from "./activity.js";
+import { record, recentHandoffsTo, recentRepliesTo } from "./activity.js";
 import { decideReply, type Decision } from "./agent.js";
 import { normalizeNumber, skipReason } from "./filters.js";
 import type { QuoClient, QuoMessage } from "./quo.js";
@@ -13,6 +13,8 @@ export interface Incoming {
   hasMedia: boolean;
   contactIds: string[];
   createdAt: string;
+  /** Numbers the text was sent to (from the webhook). More than one = group text. */
+  recipients?: string[];
 }
 
 export interface Deps {
@@ -31,7 +33,18 @@ async function companyLines(deps: Deps): Promise<string[]> {
 }
 export const resetLineCache = () => { lineCache = null; };
 
-export async function handleIncoming(msg: Incoming, settings: Settings, injected?: Deps) {
+// One person's texts are handled one at a time, so two texts sent together
+// can't both get an automatic reply.
+const queues = new Map<string, Promise<unknown>>();
+export function handleIncoming(msg: Incoming, settings: Settings, injected?: Deps) {
+  const key = normalizeNumber(msg.sender);
+  const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => handleOne(msg, settings, injected));
+  queues.set(key, run);
+  run.finally(() => { if (queues.get(key) === run) queues.delete(key); }).catch(() => {});
+  return run;
+}
+
+async function handleOne(msg: Incoming, settings: Settings, injected?: Deps) {
   const from = normalizeNumber(msg.sender);
   const base = { from, phoneNumberId: msg.phoneNumberId, inbound: msg.text };
 
@@ -41,7 +54,7 @@ export async function handleIncoming(msg: Incoming, settings: Settings, injected
   const internal = new Set([...(await companyLines(deps)), ...settings.excludedNumbers.map(normalizeNumber)]);
   const skip = skipReason({
     sender: msg.sender, text: msg.text, phoneNumberId: msg.phoneNumberId, hasMedia: msg.hasMedia,
-    internalNumbers: internal, allowedPhoneNumberIds: settings.phoneNumberIds,
+    internalNumbers: internal, allowedPhoneNumberIds: settings.phoneNumberIds, recipients: msg.recipients,
   });
   if (skip) {
     const outcome = skip.includes("needs a person") ? "needs-human" : "skipped";
@@ -78,7 +91,8 @@ export async function handleIncoming(msg: Incoming, settings: Settings, injected
   }
 
   // Handoff: the AI will not answer this one itself.
-  if (settings.mode === "on" && settings.sendHandoff && settings.handoffMessage.trim()) {
+  // Send the handoff text at most once a day per person; after that, just flag it.
+  if (settings.mode === "on" && settings.sendHandoff && settings.handoffMessage.trim() && recentHandoffsTo(from, 86_400_000) === 0) {
     await deps.quo.sendMessage(lineId, from, settings.handoffMessage.trim());
     return record({ ...base, reply: settings.handoffMessage.trim(), outcome: "handoff-sent", reason: decision.reason });
   }

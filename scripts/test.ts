@@ -101,32 +101,112 @@ history = [{ id: "AC9x", direction: "outgoing", createdAt: later, text: "Hi Ana,
 r = await handleIncoming(msg("+15558889999", "AC9"), { ...s, mode: "on" }, deps);
 check(r.outcome === "skipped" && r.reason?.includes("team member"), "stays out when a person already replied");
 
-// ── Server: auth, signature check, OFF switch ───────────────
+// Group texts go to a person.
+r = await handleIncoming({ ...msg("+15552220000", "AC10"), recipients: ["+15550000001", "+15553330000"] }, { ...s, mode: "on" }, deps);
+check(r.outcome === "needs-human" && r.reason?.includes("group"), "group texts are left to a person");
+
+// Two texts at the same moment from one person → only one automatic reply.
+history = [];
+nextDecision = { kind: "reply", text: "Yes, we clean homes with pets.", factsUsed: [] };
+const sentBefore = sent.length;
+const [a1, a2] = await Promise.all([
+  handleIncoming(msg("+15554440000", "AC11"), { ...s, mode: "on" }, deps),
+  handleIncoming(msg("+15554440000", "AC12"), { ...s, mode: "on" }, deps),
+]);
+check(sent.length === sentBefore + 1 && [a1.outcome, a2.outcome].sort().join() === "sent,skipped", "two texts at once get only one reply");
+
+// The handoff text is sent at most once a day per person.
+nextDecision = { kind: "handoff", reason: "price question" };
+const noCooldown = { ...s, mode: "on" as const, cooldownMinutes: 0 };
+await handleIncoming(msg("+15555550000", "AC13", "Price?"), noCooldown, deps);
+r = await handleIncoming(msg("+15555550000", "AC14", "Price please?"), noCooldown, deps);
+check(r.outcome === "needs-human" && sent.filter((x) => x.to === "+15555550000").length === 1, "handoff message is not repeated to the same person");
+
+// ── Fake Quo API, to test the real client and server end to end ──
+const http = await import("node:http");
+const quoCalls: { method: string; path: string; body: any; auth?: string; version?: string }[] = [];
+const fakeQuo = http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const reqBody = raw ? JSON.parse(raw) : null;
+    const p = req.url || "";
+    quoCalls.push({ method: req.method!, path: p, body: reqBody, auth: req.headers.authorization, version: req.headers["quo-api-version"] as string });
+    const json = (code: number, data?: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(data === undefined ? "" : JSON.stringify(data)); };
+    if (req.method === "GET" && p.startsWith("/phone-numbers")) return json(200, { data: [{ id: "PN1", name: "Main", phoneNumber: "+15550000001" }], nextCursor: null });
+    if (req.method === "POST" && p === "/webhooks") return json(201, { data: { id: "77", status: reqBody.status, url: reqBody.url, events: reqBody.events, resourceIds: reqBody.resourceIds, key: secret } });
+    if (req.method === "PATCH" && p === "/webhooks/77") return json(200, { data: { id: "77", ...reqBody } });
+    if (req.method === "DELETE" && p === "/webhooks/77") { res.writeHead(204); return res.end(); }
+    if (req.method === "POST" && p === "/messages") return setTimeout(() => json(202, { data: { id: "ACout", text: reqBody.content } }), 150);
+    json(404, { message: "not found" });
+  });
+});
+await new Promise<void>((done) => fakeQuo.listen(3918, done));
+
 const port = 3917;
-fs.writeFileSync(path.join(tmp, "settings.json"), JSON.stringify({ mode: "off", webhook: { id: "1", key: secret, url: "x" } }));
+const url = (p: string) => `http://localhost:${port}${p}`;
+fs.writeFileSync(path.join(tmp, "activity.json"), JSON.stringify([
+  { id: "draft1", at: new Date().toISOString(), from: "+15557778888", phoneNumberId: "PN1", inbound: "Open Saturday?", reply: "Yes, Saturday 9am to 2pm.", outcome: "awaiting-approval" },
+]));
+fs.writeFileSync(path.join(tmp, "settings.json"), JSON.stringify({ mode: "off" }));
 const server = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
-  env: { ...process.env, PORT: String(port), DASHBOARD_PASSWORD: "test-password", DATA_DIR: tmp, QUO_API_KEY: "", ANTHROPIC_API_KEY: "" },
+  env: { ...process.env, PORT: String(port), DASHBOARD_PASSWORD: "test-password", DATA_DIR: tmp, QUO_API_KEY: "test-quo-key",
+    QUO_API_BASE: "http://localhost:3918", PUBLIC_URL: "https://bot.example.test", ANTHROPIC_API_KEY: "" },
   stdio: "pipe",
 });
+let errOut = "";
+server.stderr.on("data", (d) => (errOut += d));
+const auth = { Authorization: "Basic " + Buffer.from("admin:test-password").toString("base64") };
+const post = (p: string, b: unknown) => fetch(url(p), { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(b) });
 try {
-  for (let i = 0; i < 50; i++) { try { await fetch(`http://localhost:${port}/health`); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
-  check((await fetch(`http://localhost:${port}/`)).status === 401, "dashboard requires the password");
-  const auth = { Authorization: "Basic " + Buffer.from("admin:test-password").toString("base64") };
-  check((await fetch(`http://localhost:${port}/`, { headers: auth })).status === 200, "dashboard opens with the password");
-  check((await fetch(`http://localhost:${port}/webhook/quo`, { method: "POST", body })).status === 401, "unsigned webhooks are rejected");
-  const event = JSON.stringify({ type: "message.received", data: { resource: { id: "ACsrv", text: "hello", media: [], createdAt: new Date().toISOString() }, context: { phoneNumberId: "PN1", senderIdentifier: "+15551230000", contacts: { ids: [] } } } });
+  for (let i = 0; i < 50; i++) { try { await fetch(url("/health")); break; } catch { await new Promise((done) => setTimeout(done, 200)); } }
+  check((await fetch(url("/"))).status === 401, "dashboard requires the password");
+  check((await fetch(url("/"), { headers: auth })).status === 200, "dashboard opens with the password");
+
+  check((await post("/api/connect", {})).ok, "Connect to Quo creates the webhook");
+  const created = quoCalls.find((c) => c.method === "POST" && c.path === "/webhooks")!;
+  check(created.auth === "test-quo-key" && created.version === "2026-03-30", "Quo API gets the raw key and version header");
+  check(created.body.url === "https://bot.example.test/webhook/quo" && created.body.events.includes("message.received"), "webhook points at this app for incoming texts");
+  check(quoCalls.some((c) => c.method === "PATCH" && c.body?.status === "disabled"), "connecting while OFF keeps the webhook paused in Quo");
+
+  check((await fetch(url("/webhook/quo"), { method: "POST", body })).status === 401, "unsigned webhooks are rejected");
   const ts = String(Math.floor(Date.now() / 1000));
-  const res = await fetch(`http://localhost:${port}/webhook/quo`, { method: "POST", body: event, headers: { "webhook-id": "w1", "webhook-timestamp": ts, "webhook-signature": signForTest(secret, "w1", ts, event) } });
+  const bad = "not json at all";
+  const badRes = await fetch(url("/webhook/quo"), { method: "POST", body: bad, headers: { "webhook-id": "w0", "webhook-timestamp": ts, "webhook-signature": signForTest(secret, "w0", ts, bad) } });
+  check(badRes.status === 200 && (await fetch(url("/health"))).ok, "a malformed webhook can't crash the server");
+
+  const event = JSON.stringify({ type: "message.received", data: { resource: { id: "ACsrv", text: "hello", media: [], createdAt: new Date().toISOString() }, context: { phoneNumberId: "PN1", senderIdentifier: "+15551230000", contacts: { ids: [] } } } });
+  const res = await fetch(url("/webhook/quo"), { method: "POST", body: event, headers: { "webhook-id": "w1", "webhook-timestamp": ts, "webhook-signature": signForTest(secret, "w1", ts, event) } });
   check(res.status === 200, "signed webhooks are accepted");
-  let errOut = ""; server.stderr.on("data", (d) => (errOut += d));
-  for (let i = 0; i < 20 && !loadActivity().some((a) => a.inbound === "hello"); i++) await new Promise((r) => setTimeout(r, 150));
-  if (!loadActivity().some((a) => a.inbound === "hello")) console.error(errOut, loadActivity());
-  check(loadActivity().some((a) => a.inbound === "hello" && a.outcome === "skipped" && a.reason === "AI is switched off"), "OFF switch is respected end to end");
-  const modeRes = await fetch(`http://localhost:${port}/api/mode`, { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: '{"mode":"review"}' });
-  const st = await (await fetch(`http://localhost:${port}/api/state`, { headers: auth })).json();
-  check(modeRes.ok && st.settings.mode === "review" && !("webhook" in st.settings), "switch changes mode; secret is never sent to the browser");
+  for (let i = 0; i < 20 && !loadActivity().some((a) => a.inbound === "hello"); i++) await new Promise((done) => setTimeout(done, 150));
+  check(loadActivity().some((a) => a.inbound === "hello" && a.reason === "AI is switched off"), "OFF switch is respected end to end");
+
+  const refused = await post("/api/mode", { mode: "on" });
+  check(refused.status === 400 && (await refused.json()).error.includes("example template"), "won't switch ON while business info is the example");
+
+  check((await post("/api/settings", { knowledge: "Acme Plumbing. We fix leaks and unclog drains in Dallas. Open Monday to Friday 8am to 5pm.", phoneNumberIds: ["PN1"] })).ok, "settings save");
+  check(quoCalls.some((c) => c.method === "PATCH" && JSON.stringify(c.body?.resourceIds) === '["PN1"]'), "changing lines updates the webhook in Quo");
+  check((await post("/api/mode", { mode: "on" })).ok && quoCalls.at(-1)?.body?.status === "enabled", "switching ON re-enables the webhook in Quo");
+  check((await post("/api/mode", { mode: "off" })).ok && quoCalls.at(-1)?.body?.status === "disabled", "switching OFF pauses the webhook in Quo");
+
+  const [ap1, ap2] = await Promise.all([post("/api/approve", { id: "draft1" }), post("/api/approve", { id: "draft1" })]);
+  const sends = quoCalls.filter((c) => c.method === "POST" && c.path === "/messages");
+  check([ap1.status, ap2.status].sort().join() === "200,409" && sends.length === 1, "double-clicking Approve sends only once");
+  check(sends[0].body.from === "PN1" && sends[0].body.to[0] === "+15557778888" && sends[0].body.content.startsWith("Yes"), "approved reply goes to the right person from the right line");
+
+  const st = await (await fetch(url("/api/state"), { headers: auth })).json();
+  check(st.settings.connected && !JSON.stringify(st).includes(secret.slice(6)), "webhook secret is never sent to the browser");
+
+  check((await post("/api/disconnect", {})).ok && quoCalls.at(-1)?.method === "DELETE", "Disconnect removes the webhook from Quo");
+
+  for (let i = 0; i < 10; i++) await fetch(url("/"), { headers: { Authorization: "Basic " + Buffer.from("a:wrong-pass").toString("base64") } });
+  check((await fetch(url("/"), { headers: auth })).status === 429, "too many wrong passwords locks the login");
+} catch (e) {
+  console.error(errOut);
+  throw e;
 } finally {
   server.kill();
+  fakeQuo.close();
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

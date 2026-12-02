@@ -3,8 +3,11 @@
   "version": "1.0.0",
   "description": "Free, open-source AI that answers customer texts in Quo using only your business info. No prices, no promises, no guessing. Switch on/off anytime.",
   "scripts": {
-    "start": "tsx src/server.ts",
-    "mode": "tsx src/cli.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "dev": "tsx src/server.ts",
+    "mode": "node dist/cli.js",
+    "mode:dev": "tsx src/cli.ts",
     "test": "tsx scripts/test.ts",
     "typecheck": "tsc --noEmit"
   },

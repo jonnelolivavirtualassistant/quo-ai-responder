@@ -21,6 +21,8 @@ export interface SkipCheckInput {
   hasMedia: boolean;
   internalNumbers: Set<string>; // normalized
   allowedPhoneNumberIds: string[];
+  /** Numbers the text was sent to. More than one means a group text. */
+  recipients?: string[];
 }
 
 /** Returns a reason to skip, or null when the AI may handle the message. */
@@ -31,6 +33,7 @@ export function skipReason(i: SkipCheckInput): string | null {
   const sender = normalizeNumber(i.sender);
   if (!E164.test(sender)) return "sender is a short code or hidden number";
   if (i.internalNumbers.has(sender)) return "internal number (company, owner, or staff)";
+  if ((i.recipients?.length ?? 0) > 1) return "group message, needs a person";
   if (OPT_OUT.test(i.text)) return "opt-out keyword";
   if (!i.text.trim()) return i.hasMedia ? "picture/media only, needs a person" : "empty message";
   return null;

@@ -117,7 +117,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const toast = (t) => { const el = $("#toast"); el.textContent = t; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2500); };
 async function call(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // location.origin never includes a user:pass@ part, which browsers refuse in fetch().
+  const r = await fetch(location.origin + path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
@@ -125,6 +126,8 @@ async function call(path, body) {
 const HELP = { on: "Replying automatically to customer texts.", review: "Writing drafts for you to approve. Nothing is sent alone.", off: "Not reading or answering any messages." };
 const LABEL = { "sent":"Sent", "handoff-sent":"Handed to team", "needs-human":"Needs you", "awaiting-approval":"Awaiting approval", "skipped":"Skipped", "error":"Error", "approved":"Approved & sent", "rejected":"Rejected" };
 let state;
+let dirty = false; // unsaved edits in the settings form
+let feedBusy = false; // someone is editing a draft
 
 function render() {
   const s = state.settings, h = state.health;
@@ -134,16 +137,17 @@ function render() {
     [h.quoKey, "Quo API key added (QUO_API_KEY)"],
     [h.anthropicKey, "Claude API key added (ANTHROPIC_API_KEY)"],
     [h.publicUrl.startsWith("https://"), `Public address set (PUBLIC_URL)${h.publicUrl ? ": " + esc(h.publicUrl) : ""}`],
-    [s.knowledge.trim().length > 50, "Business info written"],
+    [!h.knowledgeIssue, h.knowledgeIssue ? `Business info: ${esc(h.knowledgeIssue)} — the AI won't switch on until you replace it` : "Business info written"],
     [s.connected, s.connected ? "Connected to Quo" : "Connected to Quo — click Connect"],
   ].map(([ok, t]) => `<li class="${ok ? "ok" : ""}">${t}</li>`).join("");
-  if (document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") {
+  if (!dirty) {
     $("#knowledge").value = s.knowledge; $("#excluded").value = s.excludedNumbers.join("\n");
     $("#handoff").value = s.handoffMessage; $("#sendHandoff").checked = s.sendHandoff;
     $("#cooldown").value = s.cooldownMinutes; $("#maxday").value = s.maxRepliesPerDay;
   }
-  if (state.lines.length) $("#lines").innerHTML = state.lines.map((l) =>
+  if (state.lines.length && !dirty) $("#lines").innerHTML = state.lines.map((l) =>
     `<label><input type="checkbox" value="${esc(l.id)}" ${s.phoneNumberIds.includes(l.id) ? "checked" : ""}/> ${esc(l.name || "Line")} · ${esc(l.formattedNumber || l.phoneNumber)}</label>`).join("");
+  if (feedBusy) return;
   $("#feed").innerHTML = state.activity.length ? state.activity.map((a) => `
     <div class="item" data-id="${esc(a.id)}">
       <div class="meta"><span class="tag ${esc(a.outcome)}">${LABEL[a.outcome] || esc(a.outcome)}</span><span>${esc(a.from)}</span><span>${new Date(a.at).toLocaleString()}</span></div>
@@ -169,7 +173,7 @@ $("#save").onclick = async () => {
       phoneNumberIds: [...document.querySelectorAll("#lines input:checked")].map((i) => i.value),
       cooldownMinutes: $("#cooldown").value, maxRepliesPerDay: $("#maxday").value,
     });
-    document.activeElement?.blur(); toast("Saved"); refresh();
+    dirty = false; toast("Saved"); refresh();
   } catch (e) { toast(e.message); }
 };
 $("#connect").onclick = async () => { try { await call("/api/connect", {}); toast("Connected to Quo"); refresh(); } catch (e) { toast(e.message); } };
@@ -187,9 +191,16 @@ $("#feed").onclick = async (e) => {
     if (e.target.classList.contains("approve")) { await call("/api/approve", { id: item.dataset.id, text: item.querySelector(".edit")?.value }); toast("Sent"); }
     else if (e.target.classList.contains("reject")) { await call("/api/reject", { id: item.dataset.id }); toast("Rejected"); }
     else return;
-    refresh();
+    feedBusy = false; refresh();
   } catch (err) { toast(err.message); }
 };
+// Track unsaved edits so the auto-refresh never wipes them.
+document.querySelectorAll("#knowledge,#excluded,#handoff,#sendHandoff,#cooldown,#maxday").forEach((el) => el.addEventListener("input", () => { dirty = true; }));
+$("#lines").addEventListener("change", () => { dirty = true; });
+$("#feed").addEventListener("input", (e) => { if (e.target.classList.contains("edit")) { feedBusy = true; e.target.dataset.edited = "1"; } });
+$("#feed").addEventListener("focusout", (e) => { if (e.target.classList.contains("edit") && !e.target.dataset.edited) feedBusy = false; });
+$("#feed").addEventListener("focusin", (e) => { if (e.target.classList.contains("edit")) feedBusy = true; });
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 refresh(); setInterval(refresh, 15000);
 </script>
 </body>

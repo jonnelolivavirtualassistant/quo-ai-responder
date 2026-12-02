@@ -3,10 +3,12 @@ services:
     name: quo-ai-responder
     runtime: node
     plan: starter
-    buildCommand: npm ci
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: QUO_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

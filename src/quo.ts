@@ -1,7 +1,8 @@
 // Minimal Quo API client (API version 2026-03-30).
 // Docs: https://www.quo.com/docs  ·  Auth header is the raw API key (no "Bearer").
 
-const BASE = "https://api.quo.com";
+// QUO_API_BASE is only for tests (a fake Quo server); leave it unset.
+const BASE = process.env.QUO_API_BASE || "https://api.quo.com";
 const VERSION = "2026-03-30";
 
 export interface QuoMessage {
@@ -127,6 +128,10 @@ export class QuoClient {
 
   async setWebhookStatus(id: string, status: "enabled" | "disabled") {
     return (await this.req<{ data: QuoWebhook }>(`/webhooks/${id}`, "PATCH", { status })).data;
+  }
+
+  async setWebhookLines(id: string, resourceIds: string[]) {
+    return (await this.req<{ data: QuoWebhook }>(`/webhooks/${id}`, "PATCH", { resourceIds: resourceIds.length ? resourceIds : ["*"] })).data;
   }
 
   async deleteWebhook(id: string) {

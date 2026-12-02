@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { guardReply } from "./guard.js";
+import { knowledgeNotReady } from "./settings.js";
 import type { QuoMessage } from "./quo.js";
 
 const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
@@ -32,6 +33,22 @@ const ReviewSchema = z.object({
   problems: z.array(z.string()).describe("Each rule broken or claim not supported by the knowledge. Empty if approved."),
 });
 
+// Uses the server-side refusal fallback when available; if the API rejects
+// that option (older account or platform), retries once without it.
+let fallbackSupported = true;
+async function parseWithFallback<P extends Parameters<Anthropic["beta"]["messages"]["parse"]>[0]>(params: P) {
+  if (fallbackSupported) {
+    try {
+      return await ai().beta.messages.parse(params);
+    } catch (e) {
+      if (!(e instanceof Anthropic.BadRequestError) || !/fallback/i.test(e.message)) throw e;
+      fallbackSupported = false;
+    }
+  }
+  const { betas: _b, fallbacks: _f, ...rest } = params as P & { betas?: unknown; fallbacks?: unknown };
+  return ai().beta.messages.parse(rest as P);
+}
+
 export type Decision =
   | { kind: "reply"; text: string; factsUsed: string[] }
   | { kind: "handoff"; reason: string; draft?: string };
@@ -48,11 +65,12 @@ function refused(stop: string | null): boolean {
 }
 
 export async function decideReply(knowledge: string, history: QuoMessage[], customerName: string | null): Promise<Decision> {
-  if (!knowledge.trim()) return { kind: "handoff", reason: "no business knowledge has been set up yet" };
+  const notReady = knowledgeNotReady(knowledge);
+  if (notReady) return { kind: "handoff", reason: notReady };
   const convo = transcript(history, customerName);
 
   // 1) Draft
-  const draft = await ai().beta.messages.parse({
+  const draft = await parseWithFallback({
     model: MODEL,
     max_tokens: 4000,
     betas: ["server-side-fallback-2026-07-01"],
@@ -77,7 +95,7 @@ export async function decideReply(knowledge: string, history: QuoMessage[], cust
   if (!d.canAnswer || !d.reply.trim()) return { kind: "handoff", reason: d.reason || "not covered by the knowledge" };
 
   // 2) Independent review
-  const review = await ai().beta.messages.parse({
+  const review = await parseWithFallback({
     model: MODEL,
     max_tokens: 3000,
     betas: ["server-side-fallback-2026-07-01"],

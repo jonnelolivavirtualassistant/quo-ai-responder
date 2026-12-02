@@ -2,6 +2,10 @@
 // Secrets (API keys, password) only ever come from environment variables.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The app folder (one level above src/ or dist/), so files load no matter where it is started from. */
+export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export type Mode = "on" | "review" | "off";
 
@@ -30,7 +34,7 @@ const FILE = path.join(DATA_DIR, "settings.json");
 
 function defaultKnowledge(): string {
   try {
-    return fs.readFileSync("knowledge/business.md", "utf8");
+    return fs.readFileSync(path.join(APP_ROOT, "knowledge", "business.md"), "utf8");
   } catch {
     return "";
   }
@@ -47,6 +51,14 @@ export function defaults(): Settings {
     cooldownMinutes: 2,
     maxRepliesPerDay: 10,
   };
+}
+
+/** True while the business info is still empty or the shipped example. */
+export function knowledgeNotReady(knowledge: string): string | null {
+  if (knowledge.trim().length < 50) return "business info is empty";
+  if (knowledge.includes("replace everything below with your own") || knowledge.includes("Example Home Cleaning"))
+    return "business info is still the example template";
+  return null;
 }
 
 export function loadSettings(): Settings {

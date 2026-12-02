@@ -35,8 +35,9 @@ If any check fails, the AI doesn't answer and the message is handed to a person.
 ### Built-in protection
 - Never replies to STOP / UNSUBSCRIBE, short codes, or hidden numbers.
 - Stays quiet if someone on your team already replied.
-- Cooldown between replies and a daily limit per person (no bot loops).
-- Webhook signatures verified, dashboard password-protected, API keys never shown in the browser.
+- Cooldown between replies and a daily limit per person (no bot loops). Texts from one person are handled one at a time, so a burst of messages gets one reply.
+- Group texts are left to a person. The handoff message is sent at most once a day per person.
+- Webhook signatures verified, dashboard password-protected (10 wrong tries locks that address for 15 minutes), API keys and the webhook secret never shown in the browser.
 - Full activity log of what the AI saw, did, and why.
 
 ---
@@ -59,12 +60,20 @@ If any check fails, the AI doesn't answer and the message is handed to a person.
 
 **Your own computer or server:**
 ```bash
-git clone <this repo>
+git clone https://github.com/jonnelolivavirtualassistant/quo-ai-responder.git
 cd quo-ai-responder
 npm install
 cp .env.example .env      # then fill in the values
+npm run build
 npm start
 ```
+
+**Docker (Railway, Fly.io, any VPS):**
+```bash
+docker build -t quo-ai-responder .
+docker run -d -p 3000:3000 -v quo-data:/data --env-file .env --restart unless-stopped quo-ai-responder
+```
+Keep the `/data` volume: it holds your settings, the webhook secret, and the activity log.
 Quo must be able to reach the app over https. On a laptop, use a tunnel such as Cloudflare Tunnel or ngrok and set `PUBLIC_URL` to the https address it gives you.
 
 ### 3. Set it up in the dashboard
@@ -73,7 +82,7 @@ Open your app's address and log in with your `DASHBOARD_PASSWORD` (any username)
 2. Add the **numbers to never answer**: owner, employer, employees.
 3. Pick which **Quo lines** the AI should answer on (none ticked = all).
 4. Use **Try it** to test questions customers might ask. Nothing is texted.
-5. Click **Connect to Quo**.
+5. Click **Connect to Quo**. (The AI refuses to switch on while the business info is still the example, so it can never answer customers with sample data.)
 6. Start in **REVIEW**, approve a few drafts, then switch to **ON** when you're happy.
 
 ### Turning it on and off
@@ -96,7 +105,8 @@ Open your app's address and log in with your `DASHBOARD_PASSWORD` (any username)
 | `DATA_DIR` | no | Where settings and activity are saved (default `data`) |
 
 ## For developers
-- `npm test` runs 37 offline tests (no API calls): filters, guard, signatures, every mode, and the server.
+- `npm run dev` runs from source; `npm run build && npm start` runs the compiled app (what hosts use).
+- `npm test` runs 54 offline tests with no API cost: filters, guard, signatures, every mode, simultaneous texts, and the full server against a fake Quo API (connect, on/off, line changes, approvals, login lockout).
 - `src/agent.ts` is the writer + checker, `src/guard.ts` is the code safety net, `src/handler.ts` is the message flow, `src/quo.ts` is the Quo API client (version `2026-03-30`).
 - Contributions welcome: open an issue or pull request.
 

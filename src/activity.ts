@@ -42,6 +42,12 @@ export function updateActivity(id: string, patch: Partial<Activity>) {
   return item;
 }
 
+/** Handoff messages sent to this number recently (so we don't repeat it every text). */
+export function recentHandoffsTo(from: string, sinceMs: number): number {
+  const cutoff = Date.now() - sinceMs;
+  return loadActivity().filter((a) => a.from === from && a.outcome === "handoff-sent" && Date.parse(a.at) > cutoff).length;
+}
+
 /** Automatic replies sent to this number recently, for loop protection. */
 export function recentRepliesTo(from: string, sinceMs: number): number {
   const cutoff = Date.now() - sinceMs;
